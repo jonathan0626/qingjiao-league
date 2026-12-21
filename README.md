@@ -48,7 +48,7 @@ The **示範** board opens in game four of **交大機械 vs 清大動機**. The
 
 Each match is best of five games. A game ends at 11 or more points with a two-point lead. Service rotates every two rallies, then every rally from 10–10. The first server alternates between games. The board supports one live match at a time.
 
-Seeding the semifinals locks the regular season. Changing a semifinal winner updates an unplayed final. Clear the final's scores first if it has already started. **取消淘汰賽** removes the knockout rounds and reopens the regular season.
+Seeding the semifinals locks the regular season. Correcting a semifinal winner keeps the final's assigned table and serving side. If the final has started, clear its scores before changing a finalist. Reopening a semifinal removes the unplayed final until both winners are known again. **取消淘汰賽** removes the knockout rounds and reopens the regular season.
 
 ## Your data
 

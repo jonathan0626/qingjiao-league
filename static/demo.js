@@ -117,9 +117,9 @@ window.Qingjiao = (() => {
     if (final) {
       if (final.teams.every((id,i)=>id===teams[i])) return;
       check(!final.games.length, "更改晉級隊伍前，請先將決賽改為未開賽。");
-      remove(db, final);
-    }
-    if (teams.length===2) fixture(db, {teams,court:1}, null, "final");
+      if (teams.length===2) final.teams = teams;
+      else remove(db,final);
+    } else if (teams.length===2) fixture(db, {teams,court:1}, null, "final");
   }
 
   function reset(db, sample) {

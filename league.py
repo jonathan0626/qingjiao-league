@@ -228,8 +228,11 @@ def reconcile_final(db):
             return
         if final["games"]:
             raise Invalid("更改晉級隊伍前，請先將決賽改為未開賽。")
-        db.execute("DELETE FROM matches WHERE id=?", (final["id"],))
-    if len(winners) == 2:
+        if len(winners) == 2:
+            db.execute("UPDATE matches SET home=?, away=? WHERE id=?", (*winners, final["id"]))
+        else:
+            db.execute("DELETE FROM matches WHERE id=?", (final["id"],))
+    elif len(winners) == 2:
         insert_match(db, "final", winners, 1)
 
 

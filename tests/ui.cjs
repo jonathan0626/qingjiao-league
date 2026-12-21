@@ -194,7 +194,7 @@ async function compareEditions(context, origin, url) {
   }
   const win = [[11,7],[11,6],[11,4]];
   const edit = (m, games, valid=true) => change("fixture",
-    {id:m.id,teams:m.teams,court:m.court,games},valid);
+    {id:m.id,teams:m.teams,court:m.court,first:m.first,games},valid);
   await change("point",{id:10,side:1});
   await change("undo",{id:10});
   await change("knockout",{},false);
@@ -204,8 +204,20 @@ async function compareEditions(context, origin, url) {
   for (const m of state.matches.slice(10)) await edit(m,win);
   await change("knockout",{});
   for (const m of state.matches.slice(-2)) await edit(m,win);
-  await change("start",{id:state.matches.at(-1).id});
-  await edit(state.matches.at(-3),[[8,11],[9,11],[10,12]],false);
+  const second = state.matches.at(-2);
+  await edit(second,[]);
+  assert.ok(!state.matches.some(m=>m.stage==="final"));
+  await edit(second,win);
+  const [semiA,semiB,final] = state.matches.slice(-3);
+  await change("fixture",{id:final.id,teams:final.teams,court:7,first:1});
+  const scheduled = state.matches.at(-1);
+  await edit(semiB,[[8,11],[9,11],[10,12]]);
+  assert.deepEqual(state.matches.at(-1), {...scheduled,teams:[semiA.teams[0],semiB.teams[1]]});
+  await page.reload();
+  assert.deepEqual(await local("state"),state);
+  await change("start",{id:final.id});
+  assert.equal(state.matches.at(-1).server,1);
+  await edit(semiB,win,false);
   await edit(state.matches.at(-1),win);
   await change("team",{id:1,name:'=1,"2"'});
   await page.reload();

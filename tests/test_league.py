@@ -165,11 +165,15 @@ class LeagueTests(unittest.TestCase):
 
         edit(a, HOME)
         edit(b, AWAY)
-        self.assertEqual(self.state["matches"][-1]["teams"], [ranks[0]["id"], ranks[2]["id"]])
+        final = self.state["matches"][-1]
+        self.assertEqual(final["teams"], [ranks[0]["id"], ranks[2]["id"]])
+        self.save("fixture", id=final["id"], teams=final["teams"], court=7, first=1)
+        scheduled = self.state["matches"][-1]
         edit(a, AWAY)
         final = self.state["matches"][-1]
-        self.assertEqual(final["teams"], [ranks[3]["id"], ranks[2]["id"]])
+        self.assertEqual(final, {**scheduled, "teams": [ranks[3]["id"], ranks[2]["id"]]})
         self.save("start", id=final["id"])
+        self.assertEqual(self.state["matches"][-1]["server"], 1)
         edit(a, HOME, 400)
         edit(final, HOME)
         self.assertEqual(self.state["standings"], ranks)

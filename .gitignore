@@ -4,3 +4,4 @@ instance/
 *.sqlite3*
 *.pyc
 node_modules/
+dist/

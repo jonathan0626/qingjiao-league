@@ -5,6 +5,8 @@ const app = byId("app");
 const modal = byId("popup");
 const form = byId("changes");
 const nav = document.querySelector("nav");
+const standalone = !!byId("seed");
+const exportURLs = [];
 const tabs = {board: "計分板", matches: "賽程", ranks: "戰績", cup: "淘汰賽", teams: "隊伍"};
 const stages = {league: "例行賽", semi1: "準決賽 A", semi2: "準決賽 B", final: "決賽"};
 const statusLabel = {live: "進行中", next: "未開賽", done: "已完賽"};
@@ -234,6 +236,7 @@ function collect() {
 }
 
 async function request(action, body={}) {
+  if (standalone) return window.Qingjiao.dispatch(action, body);
   const response = await fetch("/api/"+action, action==="state" ? {} : {
     method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({...body, revision:data.revision}),
@@ -280,6 +283,18 @@ async function save(action,body) {
   }
 }
 
+function exportLink(kind, title) {
+  let url = "/export/"+kind+".csv";
+  if (standalone) {
+    url = URL.createObjectURL(new Blob([window.Qingjiao.csv(kind)], {type:"text/csv;charset=utf-8"}));
+    exportURLs.push(url);
+  }
+  return `<a href="${url}" download="qingjiao-${kind}.csv">${title} ${icon("export")}</a>`;
+}
+modal.addEventListener("close", () => {
+  for (const url of exportURLs.splice(0)) URL.revokeObjectURL(url);
+});
+
 const prompts = {
   "drop-team":["刪除隊伍","刪除後無法復原。"],
   "drop-match":["刪除場次","這場比賽的所有得分都會移除。"],
@@ -312,11 +327,11 @@ document.addEventListener("click",event=>{
       return openForm(id?"編輯隊伍":"新增隊伍",`<label>隊名<input type="text" name="name" required maxlength="12" value="${text(teams.get(id)?.name||"")}"></label>
         ${id && !knockout()?button("drop-team","刪除隊伍",id,"link danger"):""}`,"team",id);
     case "export":
-      return openForm("匯出 CSV",`<div class="downloads"><a href="/export/matches.csv" download>逐局比分與賽程 ${icon("export")}</a>
-        <a href="/export/standings.csv" download>例行賽戰績 ${icon("export")}</a></div>`);
+      return openForm("匯出 CSV",`<div class="downloads">${exportLink("matches","逐局比分與賽程")}
+        ${exportLink("standings","例行賽戰績")}</div>`);
     case "settings":
       return openForm("賽事設定",`<label>賽事名稱<input name="title" value="${text(data.title)}" required maxlength="20"></label>
-        <p class="help">本機儲存 · 五局三勝 · 每局 11 分</p>
+        <p class="help">${standalone ? "資料只留在此分頁，關閉前請先匯出。" : "本機儲存"} · 五局三勝 · 每局 11 分</p>
         <div class="choices">${button("demo","載入範例","","plain")}${button("empty","清空賽事","","plain danger")}</div>`,"title");
   }
 });
@@ -335,5 +350,5 @@ window.addEventListener("hashchange",()=>{
 byId("settings").innerHTML=icon("settings");
 byId("export").innerHTML=icon("export")+"<span>匯出</span>";
 request("state").then(result=>{data=result; render();}).catch(()=>{
-  app.innerHTML='<p class="blank">賽事資料載入失敗，<a href="/">重新整理</a></p>';
+  app.innerHTML='<p class="blank">賽事資料載入失敗，<a href="./">重新整理</a></p>';
 });

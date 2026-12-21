@@ -12,10 +12,18 @@ from threading import Thread
 import sys, logging
 from werkzeug.serving import make_server
 from app import create_app
+from flask import send_from_directory
 
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 with TemporaryDirectory() as temp:
     app = create_app({"DATABASE": Path(temp) / "league.sqlite3", "TESTING": True})
+    @app.get("/qingjiao-league/")
+    @app.get("/nested/demo/league/")
+    @app.get("/qingjiao-league/<path:filename>")
+    @app.get("/nested/demo/league/<path:filename>")
+    def demo(filename="index.html"):
+        return send_from_directory("dist", filename)
+
     with make_server("127.0.0.1", 0, app) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
@@ -64,7 +72,7 @@ async function playCup(page, nav, tap, save) {
   assert.match(await page.locator(".champion").textContent(), /交大機械/);
 }
 
-async function exercise(browser, width, height) {
+async function exercise(browser, width, height, base="") {
   const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
   const server = spawn(python, ["-B", "-c", serve], {windowsHide:true, stdio:["pipe","pipe","inherit"]});
   const exit = once(server, "exit");
@@ -72,12 +80,15 @@ async function exercise(browser, width, height) {
   try {
     const [data] = await Promise.race([once(server.stdout,"data"),exit.then(()=>{ throw Error("Server stopped"); })]);
     const origin = "http://127.0.0.1:" + Number(data);
+    const url = origin + (base || "/");
     const mobile = width <= 480;
     context = await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,acceptDownloads:true});
     const failures = [];
     await context.route("**/*", route=>{
-      if (new URL(route.request().url()).origin===origin) return route.continue();
-      failures.push("Unexpected external request");
+      const req = route.request();
+      if (new URL(req.url()).origin===origin &&
+          (!base || (req.url().startsWith(url) && req.method()==="GET"))) return route.continue();
+      failures.push("Unexpected request " + req.method() + " " + req.url());
       return route.abort();
     });
     const page = await context.newPage();
@@ -90,20 +101,30 @@ async function exercise(browser, width, height) {
       await fit(page);
     };
     const save = async (verb,selector='dialog button[type="submit"]')=>{
-      const [response] = await Promise.all([
-        page.waitForResponse(r=>r.url()===origin+"/api/"+verb), tap(selector)
-      ]);
-      assert.equal(response.status(),200,await response.text());
+      if (base) await tap(selector);
+      else {
+        const [response] = await Promise.all([
+          page.waitForResponse(r=>r.url()===origin+"/api/"+verb), tap(selector)
+        ]);
+        assert.equal(response.status(),200,await response.text());
+      }
       await page.locator("dialog").waitFor({state:"hidden"});
     };
     const waitScore = value => page.waitForFunction(n=>document.querySelector(".big")?.textContent===n,value);
-    await page.goto(origin);
+    await page.goto(url);
     await waitScore("8");
     assert.ok(await page.locator("#sample").isVisible());
     assert.deepEqual(await page.locator(".game-head .team").allTextContents(), ["交大機械","清大動機"]);
     await fit(page);
     await save("point",'[data-side="0"]');
     await waitScore("9");
+    if (base) {
+      const other = await context.newPage();
+      await other.goto(url);
+      await other.waitForSelector(".big");
+      assert.equal(await other.locator(".big").first().textContent(), "8");
+      await other.close();
+    }
     await page.reload();
     await waitScore("9");
     await save("undo",'[data-do="undo"]');
@@ -127,7 +148,7 @@ async function exercise(browser, width, height) {
     await save("start",'[data-do="start"]');
     await waitScore("0");
     await tap("#export");
-    const [download] = await Promise.all([page.waitForEvent("download"),tap('[href="/export/matches.csv"]')]);
+    const [download] = await Promise.all([page.waitForEvent("download"),tap('[download="qingjiao-matches.csv"]')]);
     assert.equal(download.suggestedFilename(),"qingjiao-matches.csv");
     assert.equal((await readFile(await download.path(),"utf8")).trim().split("\r\n").length,16);
     await tap('dialog [data-do="close"]');
@@ -138,8 +159,9 @@ async function exercise(browser, width, height) {
     assert.equal(await page.locator(".line").count(),0);
     assert.ok(await page.locator("#sample").isHidden());
     if (width===390) await playCup(page, nav, tap, save);
+    if (base && width===1440) await compareEditions(context, origin, url);
     assert.deepEqual(failures,[]);
-    console.log("Score, undo, edit, navigation, teams, export and reset passed at " + width + "x" + height);
+    console.log((base || "Flask") + " passed at " + width + "x" + height);
   } finally {
     server.stdin.end();
     await context?.close();
@@ -147,9 +169,77 @@ async function exercise(browser, width, height) {
   }
 }
 
+// The test runner calls the Flask reference directly. The static page is
+// limited to GETs under its own subdirectory throughout the test.
+async function compareEditions(context, origin, url) {
+  const page = await context.newPage();
+  await page.goto(url);
+  const local = (action, body) => page.evaluate(
+    ([op, fields]) => window.Qingjiao.dispatch(op, fields), [action,body]);
+  let state = await (await context.request.get(origin+"/api/state")).json();
+  assert.deepEqual(await local("state"), state);
+  async function change(action, body, valid=true) {
+    const response = await context.request.post(origin+"/api/"+action, {
+      data: {revision:state.revision, ...body}
+    });
+    if (!valid) {
+      assert.equal(response.status(),400);
+      await assert.rejects(local(action,body));
+      assert.deepEqual(await local("state"),state);
+      return;
+    }
+    assert.equal(response.status(),200);
+    state = await response.json();
+    assert.deepEqual(await local(action,body),state);
+  }
+  const win = [[11,7],[11,6],[11,4]];
+  const edit = (m, games, valid=true) => change("fixture",
+    {id:m.id,teams:m.teams,court:m.court,games},valid);
+  await change("point",{id:10,side:1});
+  await change("undo",{id:10});
+  await change("knockout",{},false);
+  await edit(state.matches[9],[[13,10]],false);
+  await edit(state.matches[9],[[11,8],[9,11],[11,6],[10,10]]);
+  for (const side of [0,1,0,0]) await change("point",{id:10,side});
+  for (const m of state.matches.slice(10)) await edit(m,win);
+  await change("knockout",{});
+  for (const m of state.matches.slice(-2)) await edit(m,win);
+  await change("start",{id:state.matches.at(-1).id});
+  await edit(state.matches.at(-3),[[8,11],[9,11],[10,12]],false);
+  await edit(state.matches.at(-1),win);
+  await change("team",{id:1,name:'=1,"2"'});
+  await page.reload();
+  assert.deepEqual(await local("state"), state);
+  for (const kind of ["matches","standings"]) {
+    const csv = await page.evaluate(name=>window.Qingjiao.csv(name),kind);
+    const response = await context.request.get(origin+"/export/"+kind+".csv");
+    assert.equal(csv,(await response.body()).toString("utf8"));
+  }
+  await change("reset-knockout",{confirm:true});
+  await change("drop-match",{id:1});
+  await change("drop-team",{id:1},false);
+  await change("empty",{confirm:true});
+  await change("team",{name:"交大機械"});
+  await change("drop-team",{id:state.teams[0].id});
+  await change("demo",{confirm:true});
+  await change("undo",{id:state.matches[9].id});
+
+  await page.addInitScript(()=>{
+    Object.defineProperty(window, "sessionStorage", {get() { throw new Error("Disabled"); }});
+  });
+  await page.reload();
+  await page.locator("#storage-warning").waitFor();
+  await page.locator('[data-side="0"]').click();
+  await page.waitForFunction(()=>document.querySelector(".big").textContent==="9");
+  await page.close();
+  console.log("Both editions agree on scoring, bracket, undo, validation, resets and CSV. Blocked storage passed.");
+}
+
 async function main() {
   const browser = await chromium.launch({headless:true});
   try {
+    await exercise(browser,390,844,"/qingjiao-league/");
+    await exercise(browser,1440,960,"/nested/demo/league/");
     for (const [w,h] of [[390,844],[320,680],[920,960],[1440,960]]) await exercise(browser,w,h);
   } finally { await browser.close(); }
 }

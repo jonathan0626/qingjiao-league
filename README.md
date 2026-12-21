@@ -3,7 +3,13 @@
   <img src="./docs/images/cover.webp" width="100%" alt="青椒小聯賽 · Qingjiao League">
 </picture>
 
-I built this scoreboard for 青椒小聯賽, a table tennis league I founded and organized. Tap either side of the table to award a point. The board tracks service, game scores and standings as you play.
+<p align="center">
+  <a href="https://jonathan0626.github.io/qingjiao-league/"><img src="./docs/images/demo.svg" width="232" alt="Open the Qingjiao League scoreboard"></a>
+  <br>
+  <sub>No login needed. Demo scores stay in this tab. Export a CSV before closing it.</sub>
+</p>
+
+I built this scoreboard for 青椒小聯賽, a table tennis league I founded and organized. Tap either side to award a point. The board tracks service, game scores and standings.
 
 <p align="center">
   <a href="#run-locally">Quick start</a> &nbsp;·&nbsp;
@@ -48,7 +54,8 @@ Seeding the semifinals locks the regular season. Changing a semifinal winner upd
 
 - **匯出** downloads separate UTF-8 CSV files for match scores and standings. Export before resetting a tournament.
 - **賽事設定 → 清空賽事** clears all fixtures and teams. **載入範例** replaces the current tournament with the example. Both actions require confirmation.
-- SQLite stores the tournament in `instance/league.sqlite3`. For a full backup including undo history, stop the app and copy that file.
+- The [browser demo](static/demo.js) uses per-tab session storage. If storage is blocked, the board still works until the page reloads.
+- The local app uses SQLite to store the tournament in `instance/league.sqlite3`. For a full backup including undo history, stop the app and copy that file.
 
 [Scoring rules](scoring.py) calculate game winners, service and standings. The [league store](league.py) updates scores, undo history and bracket transitions in one transaction. [Flask](app.py) rejects stale writes when two tabs submit the same revision. Reload the page before continuing in the second tab.
 
@@ -60,9 +67,12 @@ Run the scoring, storage and API tests with the Python environment active.
 python -m unittest discover -s tests -v
 ```
 
-The optional interface tests use Node.js 20+ and an isolated Chromium instance. Each viewport gets a temporary database and browser context.
+Build the demo with `python tools/build_demo.py` and serve `dist/` over HTTP to preview it. The build seeds a temporary database with example fixtures and never reads your local tournament.
+
+The interface tests use Node.js 20+ and an isolated Chromium instance to compare the demo with the Flask app.
 
 ```sh
+python tools/build_demo.py
 npm ci --ignore-scripts
 npx playwright install --only-shell chromium
 npm test

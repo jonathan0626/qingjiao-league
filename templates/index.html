@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f6ef">
+  <title>青椒小聯賽</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap mast">
+    <a class="brand" href="#board">
+      <img src="/static/mark.svg" alt="" width="64" height="46">
+      <span class="wordmark">
+        <span id="title">青椒小聯賽</span>
+        <span lang="en" aria-hidden="true">Qingjiao League</span>
+      </span>
+    </a>
+    <nav aria-label="賽事導覽"></nav>
+    <div class="actions">
+      <small id="sample" hidden>示範</small>
+      <button type="button" data-do="export" id="export" aria-label="匯出"></button>
+      <button type="button" data-do="settings" id="settings" aria-label="賽事設定"></button>
+    </div>
+  </div>
+</header>
+<main class="wrap" id="app"><p>載入賽事中…</p></main>
+<dialog id="popup" aria-labelledby="heading"><form id="changes"></form></dialog>
+<p id="notice" role="status" hidden></p>
+<div class="sr" id="announcement" aria-live="polite"></div>
+</body>
+</html>

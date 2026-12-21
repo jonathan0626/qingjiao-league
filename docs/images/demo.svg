@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="232" height="54" viewBox="0 0 232 54" role="img" aria-label="Open the Qingjiao League scoreboard">
+  <defs>
+    <linearGradient id="base" x2="1" y2="0.6">
+      <stop stop-color="#033e3a"/>
+      <stop offset="1" stop-color="#006155"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="231" height="53" rx="13" fill="url(#base)" stroke="#6cebd0" stroke-opacity=".55"/>
+  <g transform="translate(15 15) scale(.375)"><g transform="translate(12 0) skewX(-13)">
+      <path fill="#fffefa" fill-rule="evenodd" d="M24 5C9 5 0 15 0 30s9 25 24 25 24-10 24-25S39 5 24 5Zm0 12c7 0 10 5 10 13s-3 13-10 13-10-5-10-13 3-13 10-13Z"/>
+      <path d="M21 33h14l19 25H40Z" fill="#67efd2" stroke="#04463f" stroke-width="4" paint-order="stroke"/>
+      <path d="M56 19h14v15c0 13-7 21-16 21l-9-12c8 0 11-2 11-9Z" fill="#fffefa"/>
+    </g>
+    <circle cx="73" cy="9" r="8.1" fill="#ff8c4c"/></g>
+  <path stroke="#f6fffa" opacity=".23" d="M59 16v22"/>
+  <text x="129" y="33" font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="16" text-anchor="middle" fill="#f6fffa">Open live demo</text>
+  <path d="M199 33l12-12m-11 0h11v11" fill="none" stroke="#f6fffa" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

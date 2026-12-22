@@ -38,7 +38,7 @@ const button = (act, title, id="", css="link", disabled=false) =>
 const number = n => String(n).padStart(2, "0");
 const view = () => Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : "board";
 let data, teams, selected, recent, filter = "all", busy = false, toastTimeout;
-let channel, reading = false, pending = false;
+let channel, reading = false, pending = false, pendingBackup;
 
 function notice(message, retry=false) {
   clearTimeout(toastTimeout);
@@ -238,6 +238,9 @@ function collect() {
       if (!a || !b || body.games.length!==n) throw new Error("請依序填滿每局雙方的比分。");
       body.games.push([Number(a),Number(b)]);
     }
+  } else if (action==="restore") {
+    body.confirm = true;
+    body.backup = pendingBackup;
   } else body.confirm = true;
   return body;
 }
@@ -328,8 +331,9 @@ async function save(action,body) {
       recent=null;
       selected=action==="fixture" && view()==="board" && !active() ? body.id : null;
       if (action==="empty") location.hash="teams";
-      if (action==="demo") location.hash="board";
-      notice("已更新賽事");
+      if (action==="demo" || action==="restore") location.hash="board";
+      if (["empty","demo","restore"].includes(action)) filter="all";
+      notice(action==="restore" ? "已還原賽事" : "已更新賽事");
     }
     render();
     if (focus?.dataset.side && view()==="board") {
@@ -352,14 +356,41 @@ async function save(action,body) {
 }
 
 function exportLink(kind, title) {
-  let url = "/export/"+kind+".csv";
+  const backup = kind==="league";
+  const file = kind+(backup ? ".json" : ".csv");
+  let url = "/export/"+file;
   if (standalone) {
-    url = URL.createObjectURL(new Blob([window.Qingjiao.csv(kind)], {type:"text/csv;charset=utf-8"}));
+    const content = backup ? JSON.stringify(window.Qingjiao.backup()) : window.Qingjiao.csv(kind);
+    url = URL.createObjectURL(new Blob([content], {type:backup ? "application/json" : "text/csv;charset=utf-8"}));
     exportURLs.push(url);
   }
-  return `<a href="${url}" download="qingjiao-${kind}.csv">${title} ${icon("export")}</a>`;
+  return `<a class="${backup ? "btn" : ""}" href="${url}" download="qingjiao-${file}">${title} ${icon("export")}</a>`;
 }
+
+form.addEventListener("change",async event=>{
+  const input = event.target;
+  if (input.id!=="backup-file" || !input.files.length) return;
+  const file = input.files[0];
+  input.value="";
+  if (file.size>2*1024*1024) return report(new Error("請選擇 2 MiB 以內的備份。"));
+  try {
+    const backup = JSON.parse(await file.text());
+    if (!modal.open || !input.isConnected) return;
+    if (backup?.format!=="qingjiao-league/1" || typeof backup.title!=="string" ||
+        !Array.isArray(backup.teams) || !Array.isArray(backup.matches)) throw new Error();
+    pendingBackup = backup;
+    openForm("還原賽事",`<div class="backup"><b>${text(backup.title)}</b>
+      <p>${backup.teams.length} 支隊伍 · ${backup.matches.length} 場比賽</p></div>
+      <p>確認後將覆蓋目前「${text(data.title)}」的所有資料。若要保留原賽事，請先備份。</p>`,
+      "restore","","確認還原",true);
+    form.querySelector(".form-foot [data-do=close]").focus();
+  } catch {
+    if (modal.open && input.isConnected) report(new Error("請選擇青椒小聯賽的 JSON 備份。"));
+  }
+});
+
 modal.addEventListener("close", () => {
+  pendingBackup = null;
   for (const url of exportURLs.splice(0)) URL.revokeObjectURL(url);
 });
 
@@ -368,7 +399,7 @@ const prompts = {
   "drop-match":["刪除場次","這場比賽的所有得分都會移除。"],
   "knockout":["建立四強賽","排名前四名將晉級，例行賽與參賽名單將鎖定。"],
   "reset-knockout":["取消淘汰賽","刪除準決賽與決賽紀錄，保留例行賽。"],
-  "empty":["清空賽事","移除所有隊伍、比分與賽程。建議先匯出 CSV 備份。"],
+  "empty":["清空賽事","移除所有隊伍、比分與賽程。建議先下載 JSON 備份。"],
   "demo":["載入範例","使用六隊範例取代所有現有隊伍與場次。"],
 };
 
@@ -395,9 +426,15 @@ document.addEventListener("click",event=>{
     case "new-team": case "edit-team":
       return openForm(id?"編輯隊伍":"新增隊伍",`<label>隊名<input type="text" name="name" required maxlength="12" value="${text(teams.get(id)?.name||"")}"></label>
         ${id && !knockout()?button("drop-team","刪除隊伍",id,"link danger"):""}`,"team",id);
+    case "pick-backup": return byId("backup-file").click();
     case "export":
-      return openForm("匯出 CSV",`<div class="downloads">${exportLink("matches","逐局比分與賽程")}
-        ${exportLink("standings","例行賽戰績")}</div>`);
+      return openForm("備份與匯出",`<div class="backup"><b>賽事備份 · JSON</b>
+        <p>保留比分、發球順序與撤銷紀錄，換裝置也能接著計分。</p>
+        <div class="choices">${exportLink("league","下載備份")}
+          ${button("pick-backup","還原備份","","plain")}</div>
+        <input type="file" id="backup-file" accept=".json,application/json" hidden></div>
+        <div class="downloads">${exportLink("matches","逐局比分與賽程 · CSV")}
+        ${exportLink("standings","例行賽戰績 · CSV")}</div>`);
     case "settings":
       return openForm("賽事設定",`<label>賽事名稱<input name="title" value="${text(data.title)}" required maxlength="20"></label>
         <p class="help">${standalone ? "資料只留在此分頁，關閉前請先匯出。" : "本機儲存"} · 五局三勝 · 每局 11 分</p>

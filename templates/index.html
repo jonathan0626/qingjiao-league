@@ -29,13 +29,13 @@
     <nav aria-label="賽事導覽"></nav>
     <div class="actions">
       <small id="sample" hidden>示範</small>
-      <button type="button" data-do="export" id="export" aria-label="匯出"></button>
+      <button type="button" data-do="export" id="export" aria-label="匯出與備份"></button>
       <button type="button" data-do="settings" id="settings" aria-label="賽事設定"></button>
     </div>
   </div>
 </header>
 {% if demo %}
-<p class="wrap help" id="storage-warning" role="status" hidden>無法儲存這個分頁的變更。重新整理前請先匯出 CSV。</p>
+<p class="wrap help" id="storage-warning" role="status" hidden>無法讀取或儲存這個分頁的資料。重新整理前請先下載 JSON 備份。</p>
 {% endif %}
 <main class="wrap" id="app"><p>載入賽事中…</p></main>
 <dialog id="popup" aria-labelledby="heading"><form id="changes"></form></dialog>

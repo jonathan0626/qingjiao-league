@@ -184,6 +184,28 @@ async function exercise(browser, width, height, base="") {
     await fit(page);
     await save("point",'[data-side="0"]');
     await waitScore("9");
+    if (width<=390) {
+      await tap("#export");
+      await fit(page);
+      const [file] = await Promise.all([page.waitForEvent("download"),tap('[download="qingjiao-league.json"]')]);
+      const backup = JSON.parse(await readFile(await file.path(),"utf8"));
+      assert.deepEqual(backup.matches[9].games.at(-1), [9,6]);
+      await tap('dialog [data-do="close"]');
+      await save("point",'[data-side="0"]');
+      await waitScore("10");
+      await tap("#export");
+      await page.setInputFiles("#backup-file",{name:"invalid.json",mimeType:"application/json",buffer:Buffer.from("{")});
+      await page.locator("#error").waitFor();
+      await page.setInputFiles("#backup-file",await file.path());
+      await page.locator('form[data-action="restore"]').waitFor();
+      await fit(page);
+      await tap(".form-foot [data-do=close]");
+      await waitScore("10");
+      await tap("#export");
+      await page.setInputFiles("#backup-file",await file.path());
+      await save("restore");
+      await waitScore("9");
+    }
     if (base) {
       const other = await context.newPage();
       await other.goto(url);
@@ -302,15 +324,45 @@ async function compareEditions(context, origin, url) {
     const response = await context.request.get(origin+"/export/"+kind+".csv");
     assert.equal(csv,(await response.body()).toString("utf8"));
   }
+  const archive = await page.evaluate(()=>window.Qingjiao.backup());
+  assert.deepEqual(archive,await (await context.request.get(origin+"/export/league.json")).json());
+  for (const tamper of [
+    file=>file.matches.at(-1).teams.reverse(),
+    file=>file.matches.at(-3).teams.reverse(),
+    file=>file.matches.pop(),
+    file=>file.matches[9].undo[1][3][0]--,
+    file=>file.teams.push(file.teams[0]),
+  ]) {
+    const backup = structuredClone(archive);
+    tamper(backup);
+    await change("restore",{confirm:true,backup},false);
+  }
   await change("reset-knockout",{confirm:true});
   await change("drop-match",{id:1});
   await change("drop-team",{id:1},false);
   await change("empty",{confirm:true});
   await change("team",{name:"交大機械"});
   await change("drop-team",{id:state.teams[0].id});
+  await change("restore",{confirm:true,backup:archive});
+  await page.reload();
+  assert.deepEqual(await local("state"),state);
+  assert.deepEqual(await page.evaluate(()=>window.Qingjiao.backup()),archive);
+  assert.deepEqual(await (await context.request.get(origin+"/export/league.json")).json(),archive);
+  await change("reset-knockout",{confirm:true});
+  await change("undo",{id:state.matches[9].id});
+  assert.deepEqual(state.matches[9].games.at(-1),[12,11]);
   await change("demo",{confirm:true});
   await change("undo",{id:state.matches[9].id});
 
+  await page.evaluate(()=>{
+    const key = Object.keys(sessionStorage).find(k=>k.startsWith("qingjiao:v1:"));
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    saved.matches[10].games=[[3,4]];
+    sessionStorage.setItem(key, JSON.stringify(saved));
+  });
+  await page.reload();
+  await page.locator("#storage-warning").waitFor();
+  assert.equal((await local("state")).matches.filter(m=>m.status==="live").length,1);
   await page.addInitScript(()=>{
     Object.defineProperty(window, "sessionStorage", {get() { throw new Error("Disabled"); }});
   });
@@ -319,7 +371,7 @@ async function compareEditions(context, origin, url) {
   await page.locator('[data-side="0"]').click();
   await page.waitForFunction(()=>document.querySelector(".big").textContent==="9");
   await page.close();
-  console.log("Both editions agree on scoring, bracket, undo, validation, resets and CSV. Blocked storage passed.");
+  console.log("Both editions agree on scoring, bracket, undo, validation, restores and CSV. Corrupt and blocked storage passed.");
 }
 
 async function main() {

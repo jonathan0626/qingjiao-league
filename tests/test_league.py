@@ -77,6 +77,35 @@ class LeagueTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/title", json={"payload": "x"*9000}).status_code, 413)
         self.assertEqual(self.read(), self.state)
 
+    def test_portable_backup_and_game_boundary_undo(self):
+        match = self.state["matches"][9]
+        self.save("fixture", id=match["id"], teams=match["teams"], first=1, court=4, games=[[10, 5]])
+        self.save("point", id=match["id"], side=0)
+        saved = self.client.get("/export/league.json").get_json()
+        self.assertNotIn("revision", saved)
+        self.assertNotIn("id", saved["matches"][9])
+        self.save("empty", confirm=True)
+        self.save("restore", 400, backup=saved)
+        self.save("restore", 409, confirm=True, backup=saved, revision=1)
+        self.save("restore", confirm=True, backup=saved)
+        self.assertEqual(self.client.get("/export/league.json").get_json(), saved)
+        restored = self.state["matches"][9]
+        self.assertNotEqual(restored["id"], match["id"])
+        self.assertEqual(restored["server"], 0)
+        self.save("undo", id=restored["id"])
+        self.assertEqual(self.state["matches"][9]["games"], [[10, 5]])
+
+    def test_restore_rolls_back_roster_matches_and_history(self):
+        before = self.client.get("/export/league.json").get_json()
+        for change in [dict(games=[[3, 4]]), dict(first=True), dict(teams=[0, 0]),
+                       dict(teams=[0, 100]), dict(stage="semi2"), dict(undo=[[]])]:
+            with self.subTest(change=change):
+                file = self.client.get("/export/league.json").get_json()
+                file["matches"][-1].update(change)
+                self.save("restore", 400, confirm=True, backup=file)
+                self.assertEqual(self.client.get("/export/league.json").get_json(), before)
+        self.save("restore", 413, confirm=True, backup="x" * (2 * 1024 * 1024 + 1024))
+
     def test_demo_and_persistence(self):
         fixtures = self.state["matches"]
         self.assertEqual(len(self.state["teams"]), 6)

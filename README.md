@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://jonathan0626.github.io/qingjiao-league/"><img src="./docs/images/demo.svg" width="232" alt="Open the Qingjiao League scoreboard"></a>
   <br>
-  <sub>No login needed. Demo scores stay in this tab. Export a CSV before closing it.</sub>
+  <sub>No login needed. Download a JSON backup before closing the demo to resume later.</sub>
 </p>
 
 I built this scoreboard for 青椒小聯賽, a table tennis league I founded and organized. Tap either side to award a point. The board tracks service, game scores and standings.
@@ -52,7 +52,9 @@ Seeding the semifinals locks the regular season. Correcting a semifinal winner k
 
 ## Your data
 
-- **匯出** downloads separate UTF-8 CSV files for match scores and standings. Export before resetting a tournament.
+**Resume on another device.** Choose **匯出 → 下載備份** to save the tournament as JSON. In either edition, choose **匯出 → 還原備份**, select the file (up to 2 MiB) and check the tournament name and counts before confirming replacement. The board restores service order and undo history, recalculates the standings and rejects inconsistent results without changing the current tournament.
+
+- **匯出** also offers separate UTF-8 CSV reports for scores and standings.
 - **賽事設定 → 清空賽事** clears all fixtures and teams. **載入範例** replaces the current tournament with the example. Both actions require confirmation.
 - The [browser demo](static/demo.js) uses per-tab session storage. If storage is blocked, the board still works until the page reloads.
 - The local app uses SQLite to store the tournament in `instance/league.sqlite3`. For a full backup including undo history, stop the app and copy that file.

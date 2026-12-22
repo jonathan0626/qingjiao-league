@@ -8,7 +8,7 @@ import sqlite3
 from flask import Flask, Response, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
-from league import Conflict, apply, initialize, snapshot, transaction
+from league import Conflict, apply, backup, initialize, snapshot, transaction
 from scoring import Invalid
 
 
@@ -101,11 +101,23 @@ def create_app(config=None):
 
     @app.post("/api/<action>")
     def update(action):
-        data = request.get_json(silent=True)
+        if action == "restore":
+            request.max_content_length = 2 * 1024 * 1024 + 1024  # Backup plus revision and confirmation
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:
+            raise Invalid("檔案結構過於複雜。") from None
         if not isinstance(data, dict):
             raise Invalid("請提供 JSON 物件。")
         with transaction(path, write=True) as db:
             return jsonify(apply(db, action, data))
+
+    @app.get("/export/league.json")
+    def download_backup():
+        with transaction(path) as db:
+            response = jsonify(backup(db))
+        response.headers["Content-Disposition"] = 'attachment; filename="qingjiao-league.json"'
+        return response
 
     @app.get("/export/<kind>.csv")
     def download(kind):

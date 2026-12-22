@@ -208,21 +208,24 @@ def score(db, action, data, state, match):
     db.execute("UPDATE matches SET games=? WHERE id=?", (json.dumps(games), index))
 
 
-def qualify(db, state):
+def semifinal_pairs(state):
     if len(state["teams"]) < 4 or not all(r["played"] for r in state["standings"]):
         raise Invalid("至少需要四隊，且每隊都要有完賽紀錄。")
-    if any(m["status"] != "done" for m in state["matches"]):
+    if any(m["stage"] == "league" and m["status"] != "done" for m in state["matches"]):
         raise Invalid("請先完成所有例行賽。")
     a, b, c, d = (r["id"] for r in state["standings"][:4])
-    insert_match(db, "semi1", [a, d], 1)
-    insert_match(db, "semi2", [b, c], 2)
+    return [a, d], [b, c]
+
+
+def finalists(matches):
+    return [m["teams"][m["winner"]] for m in matches
+            if m["stage"] in ("semi1", "semi2") and m["status"] == "done"]
 
 
 def reconcile_final(db):
     matches = snapshot(db)["matches"]
     final = next((m for m in matches if m["stage"] == "final"), None)
-    winners = [m["teams"][m["winner"]] for m in matches
-               if m["stage"] in ("semi1", "semi2") and m["status"] == "done"]
+    winners = finalists(matches)
     if final:
         if final["teams"] == winners:
             return
@@ -236,17 +239,98 @@ def reconcile_final(db):
         insert_match(db, "final", winners, 1)
 
 
+def backup(db):
+    """Use registration order for team references, never local database keys."""
+    state = snapshot(db)
+    positions = {t["id"]: i for i, t in enumerate(state["teams"])}
+    history = {}
+    for p in db.execute("SELECT match_id,previous FROM points ORDER BY id"):
+        history.setdefault(p["match_id"], []).append(json.loads(p["previous"]))
+    return {
+        "format": "qingjiao-league/1", "title": state["title"], "sample": state["sample"],
+        "teams": [t["name"] for t in state["teams"]],
+        "matches": [
+            {"stage": m["stage"], "teams": [positions[i] for i in m["teams"]],
+             "court": m["court"], "first": m["first"], "games": m["games"],
+             "undo": history.get(m["id"], [])}
+            for m in state["matches"]
+        ],
+    }
+
+
+def validate_history(history, games):
+    if not isinstance(history, list):
+        raise Invalid("缺少撤銷紀錄。")
+    for previous in reversed(history):
+        # A game-winning tap can append a blank game as well as adding a point.
+        before = summarize(previous)
+        if len(games) == len(previous) + 1 and games[-1] == [0, 0]:
+            games = games[:-1]
+        if (before["status"] != "live" or before["games"] != previous or
+                len(games) != len(previous) or games[:-1] != previous[:-1] or
+                [a - b for a, b in zip(games[-1], previous[-1])] not in ([1, 0], [0, 1])):
+            raise Invalid("撤銷紀錄與逐局比分不符。")
+        games = previous
+
+
+def validate_bracket(state):
+    matches = state["matches"]
+    if sum(m["status"] == "live" for m in matches) > 1:
+        raise Invalid("同一時間只能有一場比賽進行中。")
+    rounds = [m for m in matches if m["stage"] != "league"]
+    if not rounds:
+        return
+    a, b = semifinal_pairs(state)
+    expected = [("semi1", a), ("semi2", b)]
+    winners = finalists(rounds)
+    if len(winners) == 2:
+        expected.append(("final", winners))
+    if rounds != matches[-len(rounds):] or [(m["stage"], m["teams"]) for m in rounds] != expected:
+        raise Invalid("淘汰賽組合與晉級結果不符。")
+
+
+def restore_backup(db, data):
+    """Runs in the same transaction as the reset. Rejecting any row rolls it all back."""
+    if (not isinstance(data, dict) or data.get("format") != "qingjiao-league/1" or
+            not isinstance(data.get("teams"), list) or not isinstance(data.get("matches"), list)):
+        raise Invalid("請選擇青椒小聯賽的 JSON 備份。")
+    db.execute("UPDATE league SET title=?,sample=?", (label(data.get("title"), 20),
+                                                      number(data.get("sample"), 0, 1)))
+    for name in data["teams"]:
+        change_team(db, "team", {"name": name}, None)
+    ids = [row["id"] for row in db.execute("SELECT id FROM teams ORDER BY id")]
+    seen = set()
+    for m in data["matches"]:
+        if (not isinstance(m, dict) or m.get("stage") not in ("league", "semi1", "semi2", "final")
+                or not isinstance(m.get("teams"), list) or len(m["teams"]) != 2):
+            raise Invalid("備份中的場次格式有誤。")
+        teams = [ids[number(i, 0, len(ids)-1)] for i in m["teams"]]
+        if teams[0] == teams[1] or (m["stage"] != "league" and m["stage"] in seen):
+            raise Invalid("備份中的隊伍或淘汰賽場次重複。")
+        seen.add(m["stage"])
+        games = summarize(m.get("games"))["games"]
+        validate_history(m.get("undo"), games)
+        index = insert_match(db, m["stage"], teams, number(m.get("court"), 1, 32),
+                             number(m.get("first"), 0, 1), games)
+        db.executemany("INSERT INTO points(match_id,previous) VALUES (?,?)",
+                       ((index, json.dumps(sheet)) for sheet in m["undo"]))
+    validate_bracket(snapshot(db))
+
+
 def apply(db, action, data):
     state = snapshot(db)
     if number(data.get("revision"), 0) != state["revision"]:
         raise Conflict("資料已由其他分頁更新，請重新整理後再操作。")
     knockout = any(m["stage"] != "league" for m in state["matches"])
-    if action in ("demo", "empty"):
+    if action in ("demo", "empty", "restore"):
         if data.get("confirm") is not True:
             raise Invalid("請先確認重設賽事。")
         db.execute("DELETE FROM matches")
         db.execute("DELETE FROM teams")
-        db.execute("UPDATE league SET sample=?", (int(action == "demo"),))
+        if action == "restore":
+            restore_backup(db, data.get("backup"))
+        else:
+            db.execute("UPDATE league SET sample=?", (int(action == "demo"),))
         if action == "demo":
             demo(db)
     elif action == "title":
@@ -258,7 +342,8 @@ def apply(db, action, data):
     elif action == "knockout":
         if knockout:
             raise Invalid("已建立淘汰賽。")
-        qualify(db, state)
+        for i, teams in enumerate(semifinal_pairs(state), 1):
+            insert_match(db, f"semi{i}", teams, i)
     elif action == "reset-knockout":
         if data.get("confirm") is not True:
             raise Invalid("請先確認取消淘汰賽。")

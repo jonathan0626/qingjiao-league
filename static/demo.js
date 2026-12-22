@@ -14,6 +14,7 @@ window.Qingjiao = (() => {
   }
   const validId = id => Number.isSafeInteger(id) && id > 0;
   const validSide = side => side === 0 || side === 1;
+  const canonical = s=>s.toUpperCase().toLowerCase();
   function find(list, id) {
     const row = list.find(item => item.id === id);
     check(row, "找不到指定的隊伍或場次。");
@@ -73,18 +74,22 @@ window.Qingjiao = (() => {
     return [...rows.values()].sort((a,b)=>b.wins-a.wins || b.diff-a.diff || b.won-a.won || a.id-b.id);
   }
 
-  function fixture(db, {teams, court, first=0, games=[]}, old, stage="league") {
+  function matchFields({teams, court, first=0, games=[]}, hasTeam) {
     check(Array.isArray(teams) && teams.length===2 && teams[0]!==teams[1], "請選擇兩支不同的隊伍。");
-    for (const teamId of teams) find(db.teams, teamId);
+    check(teams.every(hasTeam), "找不到指定的隊伍。");
     check(Number.isInteger(court) && court>=1 && court<=32);
-    const scores = summarize(games, first);
+    return {teams, court, first, ...summarize(games,first)};
+  }
+
+  function fixture(db, data, old, stage="league") {
+    const fields = matchFields(data,id=>db.teams.some(t=>t.id===id));
     if (old) {
-      const changed = old.teams.some((id,i)=>id!==teams[i]);
+      const changed = old.teams.some((id,i)=>id!==fields.teams[i]);
       check(!changed || old.stage==="league", "淘汰賽對戰組合由晉級結果決定。");
-      if (changed || JSON.stringify(old.games)!==JSON.stringify(scores.games)) delete db.undo[old.id];
-      Object.assign(old, {teams,court,first}, scores);
+      if (changed || JSON.stringify(old.games)!==JSON.stringify(fields.games)) delete db.undo[old.id];
+      Object.assign(old, fields);
     } else {
-      db.matches.push({id:db.nextMatch++, stage, teams, court, first, ...scores});
+      db.matches.push({id:db.nextMatch++, stage, ...fields});
     }
   }
 
@@ -110,10 +115,22 @@ window.Qingjiao = (() => {
     Object.assign(match, summarize(games, match.first));
   }
 
+  function semifinalPairs(db) {
+    const ranking = standings(db);
+    check(ranking.length>=4 && ranking.every(t=>t.played), "至少需要四隊，且每隊都要有完賽紀錄。");
+    check(db.matches.every(m=>m.stage!=="league" || m.status==="done"), "請先完成所有例行賽。");
+    const [a,b,c,d] = ranking.map(t=>t.id);
+    return [[a,d],[b,c]];
+  }
+
+  function finalists(db) {
+    return db.matches.filter(m=>["semi1","semi2"].includes(m.stage) && m.status==="done")
+      .map(m=>m.teams[m.winner]);
+  }
+
   function reconcileFinal(db) {
     const final = db.matches.find(m=>m.stage==="final");
-    const teams = db.matches.filter(m=>["semi1","semi2"].includes(m.stage) && m.status==="done")
-      .map(m=>m.teams[m.winner]);
+    const teams = finalists(db);
     if (final) {
       if (final.teams.every((id,i)=>id===teams[i])) return;
       check(!final.games.length, "更改晉級隊伍前，請先將決賽改為未開賽。");
@@ -142,7 +159,10 @@ window.Qingjiao = (() => {
   function apply(db, action, body) {
     const {id} = body;
     const locked = db.matches.some(m=>m.stage!=="league");
-    if (["empty","demo","reset-knockout"].includes(action)) {
+    if (action==="restore") {
+      check(body.confirm===true, "請先確認還原。");
+      importBackup(db,body.backup);
+    } else if (["empty","demo","reset-knockout"].includes(action)) {
       check(body.confirm===true, "請先確認重設。");
       if (action==="reset-knockout") {
         for (const m of [...db.matches]) if(m.stage!=="league") remove(db,m);
@@ -155,7 +175,6 @@ window.Qingjiao = (() => {
       db.teams.splice(db.teams.indexOf(find(db.teams,id)),1);
     } else if (action==="team") {
       const label = name(body.name,12);
-      const canonical = s=>s.toUpperCase().toLowerCase();
       check(!db.teams.some(t=>t.id!==id && canonical(t.name)===canonical(label)), "這個隊名已經使用。");
       if (id==null) {
         check(!locked, "進行淘汰賽時只能修改隊名。");
@@ -163,12 +182,7 @@ window.Qingjiao = (() => {
       } else find(db.teams,id).name=label;
     } else if (action==="knockout") {
       check(!locked, "已建立淘汰賽。");
-      const ranking = standings(db);
-      check(ranking.length>=4 && ranking.every(t=>t.played), "至少需要四隊，且每隊都要有完賽紀錄。");
-      check(db.matches.every(m=>m.status==="done"), "請先完成所有例行賽。");
-      const [a,b,c,d] = ranking.map(t=>t.id);
-      fixture(db,{teams:[a,d],court:1},null,"semi1");
-      fixture(db,{teams:[b,c],court:2},null,"semi2");
+      semifinalPairs(db).forEach((teams,i)=>fixture(db,{teams,court:i+1},null,"semi"+(i+1)));
     } else {
       check(["fixture","drop-match","point","start","undo"].includes(action), "不支援的賽事操作。");
       const m = action==="fixture" && id===undefined ? null : find(db.matches,id);
@@ -188,23 +202,84 @@ window.Qingjiao = (() => {
     return {title:db.title, sample:db.sample, revision:db.revision, teams:db.teams, matches, standings:standings(db)};
   }
 
+  // Only registration order travels between scoreboards. Revisions and local IDs stay here.
+  function backup() {
+    const positions = new Map(db.teams.map((t,i)=>[t.id,i]));
+    return {format:"qingjiao-league/1", title:db.title, sample:db.sample,
+      teams:db.teams.map(t=>t.name),
+      matches:db.matches.map(m=>({stage:m.stage, teams:m.teams.map(id=>positions.get(id)),
+        court:m.court, first:m.first, games:m.games, undo:db.undo[m.id] || []}))};
+  }
+
+  function importBackup(db, file) {
+    check(file?.format==="qingjiao-league/1" && Array.isArray(file.teams) && Array.isArray(file.matches),
+      "請選擇青椒小聯賽的 JSON 備份。");
+    const teams = file.teams.map(name=>({id:db.nextTeam++,name}));
+    const undo = {};
+    const matches = file.matches.map(m=>{
+      check(Array.isArray(m?.teams) && Array.isArray(m.undo), "備份中的場次格式有誤。");
+      const id = db.nextMatch++;
+      undo[id] = m.undo;
+      return {...m,id,teams:m.teams.map(i=>Number.isInteger(i) && teams[i]?.id)};
+    });
+    Object.assign(db,restore({...db, title:file.title, sample:file.sample, teams, matches, undo}));
+  }
+
+  function validateHistory(history, games) {
+    check(Array.isArray(history), "缺少撤銷紀錄。");
+    for (let i=history.length-1;i>=0;i--) {
+      const previous = history[i];
+      const before = summarize(previous);
+      if (games.length===previous.length+1 && games.at(-1).every(n=>n===0)) games = games.slice(0,-1);
+      const delta = games.at(-1)?.map((n,j)=>n-previous.at(-1)?.[j]);
+      check(before.status==="live" && before.games.length===previous.length && games.length===previous.length &&
+        previous.slice(0,-1).every(([a,b],j)=>games[j][0]===a && games[j][1]===b) &&
+        delta.every(validSide) && delta[0]+delta[1]===1, "撤銷紀錄與逐局比分不符。");
+      games = previous;
+    }
+  }
+
+  function validateBracket(db) {
+    check(db.matches.filter(m=>m.status==="live").length<=1,"同一時間只能有一場比賽進行中。");
+    const rounds = db.matches.filter(m=>m.stage!=="league");
+    if (!rounds.length) return;
+    const expected = semifinalPairs(db);
+    const winners = finalists(db);
+    if (winners.length===2) expected.push(winners);
+    check(rounds.length===expected.length && rounds.every((m,i)=>
+      db.matches.at(i-rounds.length)===m && m.stage===["semi1","semi2","final"][i] &&
+      m.teams.every((id,side)=>id===expected[i][side])), "淘汰賽組合與晉級結果不符。");
+  }
+
   // Validate persisted identifiers and re-derive all results before displaying.
   function restore(data) {
-    check(validId(data.nextMatch) && validId(data.nextTeam) && validId(data.revision));
+    check(validId(data.nextMatch) && validId(data.nextTeam) && (data.revision===0 || validId(data.revision)));
     check(validSide(data.sample));
+    check(Array.isArray(data.teams) && Array.isArray(data.matches) && data.undo &&
+      typeof data.undo==="object" && !Array.isArray(data.undo));
     const db = {title:name(data.title,20), sample:data.sample, revision:data.revision,
       nextTeam:data.nextTeam, nextMatch:data.nextMatch, teams:[], matches:[], undo:{}};
+    const names = new Set();
     for (const team of data.teams) {
-      check(validId(team.id) && team.id<db.nextTeam);
-      db.teams.push({id:team.id,name:name(team.name,12)});
+      check(validId(team.id) && team.id<db.nextTeam && team.id>(db.teams.at(-1)?.id || 0));
+      const label = name(team.name,12);
+      check(!names.has(canonical(label)), "這個隊名已經使用。");
+      names.add(canonical(label));
+      db.teams.push({id:team.id,name:label});
     }
+    const teamIds = new Set(db.teams.map(t=>t.id));
     for (const m of data.matches) {
-      check(validId(m.id) && m.id<db.nextMatch && Object.hasOwn(stages,m.stage));
-      const row = {id:m.id,stage:m.stage,teams:m.teams,games:m.games};
-      fixture(db,m,row);
+      check(validId(m.id) && m.id<data.nextMatch && m.id>(db.matches.at(-1)?.id || 0));
+      check(typeof m.stage==="string" && Object.hasOwn(stages,m.stage) && validSide(m.first) && Array.isArray(m.games));
+      const row = {id:m.id,stage:m.stage,...matchFields(m,id=>teamIds.has(id))};
       db.matches.push(row);
-      if (data.undo[m.id]) db.undo[m.id]=data.undo[m.id].map(g=>summarize(g).games);
+      if (Object.hasOwn(data.undo,m.id)) {
+        validateHistory(data.undo[m.id],row.games);
+        db.undo[m.id] = data.undo[m.id];
+      }
     }
+    check(Object.keys(db.undo).length===Object.keys(data.undo).length, "找不到撤銷紀錄對應的場次。");
+    validateBracket(db);
     return db;
   }
 
@@ -257,5 +332,5 @@ window.Qingjiao = (() => {
     return "\ufeff"+rows.map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n";
   }
 
-  return {dispatch, csv};
+  return {dispatch, csv, backup};
 })();

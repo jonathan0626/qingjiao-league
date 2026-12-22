@@ -190,6 +190,11 @@ dialog input,dialog select { border:1px solid #b7c4bf; background:white; padding
 .form-foot { margin-top:20px; justify-content:end }
 .form-foot button { min-width:92px }
 .downloads a { display:flex; justify-content:space-between; padding:18px 0; border-top:1px solid var(--line) }
+.backup { padding:16px; background:#eaf3ed; border-radius:12px; margin-bottom:18px; overflow-wrap:anywhere }
+.backup p { font-size:14px; color:var(--muted); margin-top:5px }
+.backup .choices { margin-top:14px }
+.backup .choices > * { flex:1; padding:0 4px }
+.backup .plain { background:var(--white) }
 #error { color:#a03512; font-weight:600; margin:12px 0; font-size:14px }
 #notice { position:fixed; bottom:100px; left:50%; transform:translateX(-50%); padding:12px 20px; border-radius:12px; background:var(--ink); color:white; width:max-content; max-width:90%; z-index:5 }
 #notice button { margin-left:8px }

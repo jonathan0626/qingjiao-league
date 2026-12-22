@@ -57,7 +57,9 @@ Seeding the semifinals locks the regular season. Correcting a semifinal winner k
 - The [browser demo](static/demo.js) uses per-tab session storage. If storage is blocked, the board still works until the page reloads.
 - The local app uses SQLite to store the tournament in `instance/league.sqlite3`. For a full backup including undo history, stop the app and copy that file.
 
-[Scoring rules](scoring.py) calculate game winners, service and standings. The [league store](league.py) updates scores, undo history and bracket transitions in one transaction. [Flask](app.py) rejects stale writes when two tabs submit the same revision. Reload the page before continuing in the second tab.
+**Second scoreboard.** Open the same local URL in another tab of the same browser to follow scores, standings or the bracket. Tabs check for changes on focus and share update signals when the browser supports BroadcastChannel. If two scorers submit at once, only one change counts. Check the refreshed score before tapping again. An outdated form keeps its text for copying but cannot overwrite newer results. If the connection drops, **重新同步** fetches the score without repeating a tap.
+
+[Scoring rules](scoring.py) calculate game winners, service and standings. The [league store](league.py) updates scores, undo history and bracket transitions in one transaction. [Flask](app.py) rejects stale writes when two tabs submit the same revision.
 
 ## Tests
 

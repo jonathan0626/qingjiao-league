@@ -37,13 +37,16 @@ const button = (act, title, id="", css="link", disabled=false) =>
   `<button type="button" data-do="${act}" data-id="${id}" class="${css}" ${disabled ? "disabled" : ""}>${title}</button>`;
 const number = n => String(n).padStart(2, "0");
 const view = () => Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : "board";
-let data, teams, selected, filter = "all", busy = false, toastTimeout;
+let data, teams, selected, recent, filter = "all", busy = false, toastTimeout;
+let channel, reading = false, pending = false;
 
-function notice(message) {
+function notice(message, retry=false) {
   clearTimeout(toastTimeout);
-  byId("notice").textContent = message;
-  byId("notice").hidden = false;
-  toastTimeout = setTimeout(() => { byId("notice").hidden = true; }, 3600);
+  const box = byId("notice");
+  box.textContent = message;
+  box.hidden = false;
+  if (retry) box.insertAdjacentHTML("beforeend",button("refresh","重新同步","","plain"));
+  else toastTimeout = setTimeout(() => { box.hidden = true; }, 3600);
 }
 
 function badge(id) {
@@ -128,7 +131,10 @@ function fixtureRow(m) {
 }
 
 function dashboard() {
-  const current = game(selected) || active() || data.matches.find(m=>m.status==="next") || data.matches.at(-1);
+  // A second scoreboard keeps the final score on screen until the next match starts.
+  const live = active();
+  if (live) recent = live.id;
+  const current = game(selected) || game(recent) || data.matches.find(m=>m.status==="next") || data.matches.at(-1);
   const upcoming = data.matches.filter(m=>m.status==="next" && m!==current).slice(0,3);
   const played = data.matches.filter(m=>m.status==="done").length;
   return `<div class="lead"><h1>賽事總覽</h1>
@@ -185,6 +191,7 @@ function render() {
 }
 
 function openForm(title, body, action="", id="", submit="儲存", destructive=false) {
+  delete form.dataset.stale;
   form.dataset.action = action;
   form.dataset.id = id;
   form.innerHTML = `<div class="section-head"><h2 id="heading">${title}</h2>
@@ -235,6 +242,8 @@ function collect() {
   return body;
 }
 
+class Conflict extends Error {}
+
 async function request(action, body={}) {
   if (standalone) return window.Qingjiao.dispatch(action, body);
   const response = await fetch("/api/"+action, action==="state" ? {} : {
@@ -242,6 +251,7 @@ async function request(action, body={}) {
     body:JSON.stringify({...body, revision:data.revision}),
   });
   const result = await response.json();
+  if (response.status===409) throw new Conflict();
   if (!response.ok) throw new Error(result.error || "操作失敗。");
   return result;
 }
@@ -253,20 +263,69 @@ function report(error) {
   byId("error").hidden = false;
 }
 
+function protectDraft() {
+  if (!modal.open || !form.dataset.action) return;
+  form.dataset.stale = "true";
+  for (const control of form.querySelectorAll("button:not([data-do=close])")) control.disabled = true;
+  const tip = form.querySelector("input") ? "請先複製需要的內容，再關閉並重新編輯。" : "請關閉並重新確認。";
+  report(new Error("賽事資料已變更。" + tip));
+}
+
+// Coalesce updates while a request is in flight. Only the local API shares a
+// tournament between tabs. A refresh never repeats a scoring command.
+async function refresh() {
+  pending = true;
+  if (!data || reading || busy) return;
+  pending = false;
+  reading = true;
+  try {
+    const latest = await request("state");
+    if (busy) {
+      pending = true;
+      return;
+    }
+    if (byId("notice").querySelector("[data-do=refresh]")) byId("notice").hidden = true;
+    if (latest.revision <= data.revision) return;
+    data = latest;
+    protectDraft();
+    render();
+  } catch {
+    notice("暫時無法取得最新比分。",true);
+  } finally {
+    reading = false;
+    if (pending && !busy) refresh();
+  }
+}
+
+if (!standalone) {
+  try {
+    channel = new BroadcastChannel("qingjiao:league");
+    channel.onmessage = event => {
+      if (event.data > (data?.revision ?? -1)) refresh();
+    };
+  } catch { /* A focus change still checks the server if messaging is unavailable. */ }
+  window.addEventListener("focus", ()=>{ if (data) refresh(); });
+  window.addEventListener("online", refresh);
+  window.addEventListener("pageshow", event=>{ if (event.persisted) refresh(); });
+}
+
 async function save(action,body) {
-  if (busy) return;
+  if (busy || (modal.open && form.dataset.stale)) return;
   busy = true;
   const focus = document.activeElement;
   try {
     data = await request(action, body);
+    channel?.postMessage(data.revision);
     modal.close();
     if (["point","undo","start"].includes(action)) {
-      selected=body.id;
-      const m=game(selected);
+      selected=null;
+      recent=body.id;
+      const m=game(recent);
       byId("announcement").textContent = m.status==="done" ? "比賽結束 "+m.score.join(" 比 ") :
         "第 "+m.games.length+" 局 "+m.games.at(-1).join(" 比 ");
       if(action==="start") location.hash="board";
     } else {
+      recent=null;
       selected=action==="fixture" && view()==="board" && !active() ? body.id : null;
       if (action==="empty") location.hash="teams";
       if (action==="demo") location.hash="board";
@@ -277,9 +336,18 @@ async function save(action,body) {
       app.querySelector(`[data-side="${focus.dataset.side}"]`)?.focus({preventScroll:true});
     }
   } catch(error) {
-    report(error);
+    if (error instanceof Conflict) {
+      protectDraft();
+      if (!modal.open) notice("其他分頁已更新賽事，本次操作未套用。請確認最新比分。");
+      pending = true;
+    } else if (!standalone && error instanceof TypeError) {
+      // The server may have committed even though its response was lost.
+      report(new Error("未收到儲存結果。請核對同步後的資料，避免重複計分。"));
+      pending = true;
+    } else report(error);
   } finally {
     busy = false;
+    if (pending) refresh();
   }
 }
 
@@ -313,6 +381,7 @@ document.addEventListener("click",event=>{
     return openForm(title,`<p>${message}</p>`,act,id,"確認",act!=="knockout");
   }
   switch (act) {
+    case "refresh": return refresh();
     case "close": return modal.close();
     case "point": return save("point",{id,side:Number(target.dataset.side)});
     case "undo": case "start": return save(act,{id});
@@ -342,13 +411,13 @@ form.addEventListener("submit",event=>{
 modal.addEventListener("cancel",event=>{ if(busy) event.preventDefault(); });
 window.addEventListener("hashchange",()=>{
   if(!data) return;
-  if(view()!=="board") selected=null;
+  if(view()!=="board") selected=recent=null;
   modal.close();
   render();
   window.scrollTo(0,0);
 });
 byId("settings").innerHTML=icon("settings");
 byId("export").innerHTML=icon("export")+"<span>匯出</span>";
-request("state").then(result=>{data=result; render();}).catch(()=>{
+request("state").then(result=>{data=result; render(); if (pending) refresh();}).catch(()=>{
   app.innerHTML='<p class="blank">賽事資料載入失敗，<a href="./">重新整理</a></p>';
 });

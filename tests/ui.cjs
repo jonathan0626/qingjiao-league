@@ -41,6 +41,72 @@ async function fit(page) {
   assert.equal(problem, undefined, "Horizontal overflow at " + page.viewportSize().width + "px in " + problem);
 }
 
+async function checkSync(context, page, origin) {
+  const other = await context.newPage();
+  other.setDefaultTimeout(6000);
+  const scores = (tab, pair) => tab.waitForFunction(expected =>
+    [...document.querySelectorAll(".big")].map(el=>el.textContent).join(":")===expected, pair);
+  const homePoint = () => page.locator('[data-side="0"]').click();
+  const state = async () => (await context.request.get(origin+"/api/state")).json();
+  await other.goto(origin);
+  await scores(other,"8:6");
+  await homePoint();
+  await scores(other,"9:6");
+
+  // A live update must not attach a newer revision to an old score sheet.
+  await other.click('[data-do="edit"]');
+  await other.fill('[name="g30"]',"7");
+  await homePoint();
+  await other.locator("#error").waitFor();
+  assert.equal(await other.inputValue('[name="g30"]'),"7");
+  assert.ok(await other.locator("dialog button[type=submit]").isDisabled());
+  await other.locator("form").evaluate(el=>el.requestSubmit());
+  await other.locator('[data-do="close"]').first().click();
+  await scores(other,"10:6");
+  await homePoint();
+  await other.locator(".score-head .done").waitFor();
+  await scores(other,"3:1");
+
+  // An API client outside this browser sends no BroadcastChannel message.
+  // A stale undo must not be retried against the new score.
+  const current = await state();
+  const id = current.matches[9].id;
+  const undone = await context.request.post(origin+"/api/undo",{data:{id,revision:current.revision}});
+  assert.equal(undone.status(),200);
+  const [conflict] = await Promise.all([
+    other.waitForResponse(r=>r.url()===origin+"/api/undo"),
+    other.locator('[data-do="undo"]').evaluate(el=>el.click()),
+  ]);
+  assert.equal(conflict.status(),409);
+  await scores(other,"10:6");
+  assert.equal((await state()).revision,current.revision+1);
+  await other.click('[data-side="1"]');
+  await scores(other,"10:7");
+  await scores(page,"10:7");
+
+  // A failed read offers a retry. It must never replay the last point.
+  await other.route("**/api/state",route=>route.abort(),{times:1});
+  await homePoint();
+  await other.locator('[data-do="refresh"]').waitFor();
+  await other.locator('[data-do="refresh"]').evaluate(el=>el.click());
+  await scores(other,"3:1");
+  assert.equal((await state()).revision,current.revision+3);
+
+  // The server committed the undo, but the browser never saw its response.
+  // Recover by reading the state, then let the other tab catch up on focus.
+  await other.route("**/api/undo",async route=>{
+    await route.fetch();
+    await route.abort();
+  },{times:1});
+  await other.click('[data-do="undo"]');
+  await scores(other,"10:7");
+  assert.equal((await state()).revision,current.revision+4);
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await scores(page,"10:7");
+  await other.close();
+  console.log("Live scoreboard, stale edits, conflict recovery and offline retry passed.");
+}
+
 async function playCup(page, nav, tap, save) {
   for (const name of ["交大機械","清大動機","交大土木","清大工院"]) {
     await tap('[data-do="new-team"]');
@@ -123,6 +189,8 @@ async function exercise(browser, width, height, base="") {
       await other.goto(url);
       await other.waitForSelector(".big");
       assert.equal(await other.locator(".big").first().textContent(), "8");
+      await other.click('[data-side="1"]');
+      assert.deepEqual(await page.locator(".big").allTextContents(),["9","6"]);
       await other.close();
     }
     await page.reload();
@@ -160,6 +228,13 @@ async function exercise(browser, width, height, base="") {
     assert.ok(await page.locator("#sample").isHidden());
     if (width===390) await playCup(page, nav, tap, save);
     if (base && width===1440) await compareEditions(context, origin, url);
+    if (!base && width===1440) {
+      await tap("#settings");
+      await tap('[data-do="demo"]');
+      await save("demo");
+      await waitScore("8");
+      await checkSync(context,page,origin);
+    }
     assert.deepEqual(failures,[]);
     console.log((base || "Flask") + " passed at " + width + "x" + height);
   } finally {

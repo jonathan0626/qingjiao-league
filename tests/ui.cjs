@@ -103,6 +103,38 @@ async function checkSync(context, page, origin) {
   assert.equal((await state()).revision,current.revision+4);
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
   await scores(page,"10:7");
+
+  // The write succeeded, but the JSON body ended halfway through the response.
+  await other.route("**/api/point", async route=>{
+    await route.fetch();
+    await route.fulfill({status:200, contentType:"application/json", body:'{"revision":'});
+  }, {times:1});
+  await other.click('[data-side="1"]');
+  await scores(other,"10:8");
+  assert.equal((await state()).revision,current.revision+5);
+
+  // A request with no response must release the board without replaying the tap.
+  await other.clock.install();
+  let release, confirm;
+  const gate = new Promise(resolve=>{ release = resolve; });
+  const committed = new Promise(resolve=>{ confirm = resolve; });
+  await other.route("**/api/point", async route=>{
+    await route.fetch();
+    confirm();
+    await gate;
+    await route.abort();
+  }, {times:1});
+  try {
+    await other.click('[data-side="1"]');
+    await committed;
+    await other.clock.fastForward(11000);
+    await scores(other,"10:9");
+    assert.equal((await state()).revision,current.revision+6);
+  } finally {
+    release();
+  }
+  await other.click('[data-do="undo"]');
+  await scores(other,"10:8");
   await other.close();
   console.log("Live scoreboard, stale edits, conflict recovery and offline retry passed.");
 }

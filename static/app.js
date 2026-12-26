@@ -246,16 +246,31 @@ function collect() {
 }
 
 class Conflict extends Error {}
+class Unconfirmed extends Error {}
 
 async function request(action, body={}) {
   if (standalone) return window.Qingjiao.dispatch(action, body);
-  const response = await fetch("/api/"+action, action==="state" ? {} : {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  const options = action==="state" ? {} : {
     method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({...body, revision:data.revision}),
-  });
-  const result = await response.json();
+  };
+  let response, result;
+  try {
+    response = await fetch("/api/"+action, {...options, signal:controller.signal});
+    result = await response.json();
+  } catch {
+    // A write may have reached SQLite before its response stalled or was truncated.
+    throw new Unconfirmed();
+  } finally {
+    clearTimeout(timeout);
+  }
   if (response.status===409) throw new Conflict();
-  if (!response.ok) throw new Error(result.error || "操作失敗。");
+  if (response.status>=500) throw new Unconfirmed();
+  if (!response.ok) throw new Error(result?.error || "操作失敗。");
+  if (!Number.isInteger(result?.revision) || !Array.isArray(result.matches) ||
+      !Array.isArray(result.teams) || !Array.isArray(result.standings)) throw new Unconfirmed();
   return result;
 }
 
@@ -344,7 +359,7 @@ async function save(action,body) {
       protectDraft();
       if (!modal.open) notice("其他分頁已更新賽事，本次操作未套用。請確認最新比分。");
       pending = true;
-    } else if (!standalone && error instanceof TypeError) {
+    } else if (error instanceof Unconfirmed) {
       // The server may have committed even though its response was lost.
       report(new Error("未收到儲存結果。請核對同步後的資料，避免重複計分。"));
       pending = true;
@@ -405,7 +420,7 @@ const prompts = {
 
 document.addEventListener("click",event=>{
   const target = event.target.closest("[data-do]");
-  if (!target || busy) return;
+  if (!target || !data || busy) return;
   const act=target.dataset.do, id=Number(target.dataset.id);
   if (Object.hasOwn(prompts,act)) {
     const [title,message]=prompts[act];

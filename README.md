@@ -61,6 +61,8 @@ Seeding the semifinals locks the regular season. Correcting a semifinal winner k
 
 **Second scoreboard.** Open the same local URL in another tab of the same browser to follow scores, standings or the bracket. Tabs check for changes on focus and share update signals when the browser supports BroadcastChannel. If two scorers submit at once, only one change counts. Check the refreshed score before tapping again. An outdated form keeps its text for copying but cannot overwrite newer results. If the connection drops, **重新同步** fetches the score without repeating a tap.
 
+When a score update stalls for 10 seconds or its response is incomplete, the local board fetches the latest score automatically. Check the displayed score before tapping again. Only the read is retried.
+
 [Scoring rules](scoring.py) calculate game winners, service and standings. The [league store](league.py) updates scores, undo history and bracket transitions in one transaction. [Flask](app.py) rejects stale writes when two tabs submit the same revision.
 
 ## Tests
